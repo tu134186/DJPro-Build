@@ -13,6 +13,7 @@ static const void *kDJPHiddenListKey = &kDJPHiddenListKey;
 
 static BOOL gStarted = NO;
 static int gPrefsToken = 0;
+static NSString *gLastTreeSig = nil;
 
 #pragma mark - 工具
 
@@ -31,6 +32,7 @@ static NSArray<UIWindow *> *DJPWindows(void) {
     return wins;
 }
 
+// 内容层：不能藏
 static BOOL DJPIsContentClass(NSString *cn) {
     if (cn.length == 0) return NO;
     static NSArray *keys = nil;
@@ -43,20 +45,91 @@ static BOOL DJPIsContentClass(NSString *cn) {
     return NO;
 }
 
+// 背景层：只藏这些"已知"的类（照 ios16dao 的 Hook 目标得出的名单）
+// _SBGainMapView / _SBSystemApertureMagiciansCurtainView / MTMaterialView
+static BOOL DJPIsBackgroundClass(NSString *cn) {
+    if (cn.length == 0) return NO;
+    static NSArray *keys = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        keys = @[@"GainMap", @"Curtain", @"MTMaterialView", @"BackdropView",
+                 @"BlurView", @"Vibrancy"];
+    });
+    for (NSString *k in keys) if ([cn containsString:k]) return YES;
+    return NO;
+}
+
+
+// 递归找已知背景层（深度优先，命中即整棵隐藏，不再往下钻）
+static void DJPCollectBackground(UIView *v, NSInteger depth, UIView *overlay, NSMutableArray *out) {
+    if (!v || depth > 4 || v == overlay) return;
+    NSString *cn = NSStringFromClass(v.class);
+    if (DJPIsContentClass(cn)) return;              // 内容层连子树一起跳过
+    if (DJPIsBackgroundClass(cn)) { [out addObject:v]; return; }
+    for (UIView *s in v.subviews) DJPCollectBackground(s, depth + 1, overlay, out);
+}
+
+// 递归找内容视图（SAUIElementView 之类）
+static UIView *DJPFindContentView(UIView *root, NSInteger depth) {
+    if (!root || depth > 4) return nil;
+    for (UIView *s in root.subviews) {
+        if (DJPIsContentClass(NSStringFromClass(s.class))) return s;
+        UIView *r = DJPFindContentView(s, depth + 1);
+        if (r) return r;
+    }
+    return nil;
+}
+
+#pragma mark - 视图树导出
+
+static void DJPBuildTree(UIView *v, NSInteger depth, NSInteger maxDepth, NSMutableString *out, NSMutableString *sig) {
+    if (!v || depth > maxDepth) return;
+    NSString *pad = [@"" stringByPaddingToLength:(NSUInteger)(depth * 2) withString:@" " startingAtIndex:0];
+    [out appendFormat:@"%@%@ frame=%@ alpha=%.2f hid=%d\n",
+        pad, NSStringFromClass(v.class),
+        NSStringFromCGRect(v.frame), v.alpha, v.hidden ? 1 : 0];
+    if (depth <= 3) [sig appendFormat:@"%@|", NSStringFromClass(v.class)];
+    for (UIView *s in v.subviews) DJPBuildTree(s, depth + 1, maxDepth, out, sig);
+}
+
+// 把岛的视图树写到 tree.log，并在 djpro.log 里留一行摘要。
+// 只在层级"签名"变化时导出，避免刷屏。
+static void DJPDumpTreeIfNeeded(UIView *container) {
+    NSMutableString *out = [NSMutableString string];
+    NSMutableString *sig = [NSMutableString string];
+    DJPBuildTree(container, 0, 6, out, sig);
+    NSString *s = sig;
+    if (gLastTreeSig && [gLastTreeSig isEqualToString:s]) return;
+    gLastTreeSig = [s copy];
+
+    NSString *path = [DJPBaseDir() stringByAppendingPathComponent:@"tree.log"];
+    [out writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+
+    NSUInteger lines = [[out componentsSeparatedByString:@"\n"] count];
+    DJPLog(@"[tree] 视图树已更新（%lu 行）写入 tree.log；顶层子视图 %lu 个",
+           (unsigned long)lines, (unsigned long)container.subviews.count);
+    NSArray *first = [[out componentsSeparatedByString:@"\n"] subarrayWithRange:
+                      NSMakeRange(0, MIN((NSUInteger)8, lines))];
+    DJPLog(@"[tree] %@", [first componentsJoinedByString:@" / "]);
+}
+
 #pragma mark - 容器处理
 
 static void DJPApplyHidden(UIView *container, DJPFXView *overlay, BOOL hide) {
     NSMutableArray *list = objc_getAssociatedObject(container, kDJPHiddenListKey);
     if (hide) {
         if (list.count) return;                 // 已经处理过
-        list = [NSMutableArray array];
-        for (UIView *v in container.subviews) {
-            if (v == overlay) continue;
-            if (DJPIsContentClass(NSStringFromClass(v.class))) continue;
-            if (v.hidden) continue;
-            [list addObject:v];
-            v.hidden = YES;
+
+        NSMutableArray *found = [NSMutableArray array];
+        DJPCollectBackground(container, 0, overlay, found);   // 递归，容器的子视图是包装层
+        if (found.count == 0) {
+            // 没找到已知背景层：保持原样，绝不乱藏
+            DJPLog(@"[hide] 未发现已知背景类（GainMap/Curtain/Material），保持系统黑底");
+            objc_setAssociatedObject(container, kDJPHiddenListKey, @[], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            return;
         }
+        for (UIView *v in found) v.hidden = YES;
+        list = found;
         objc_setAssociatedObject(container, kDJPHiddenListKey, list, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         if (!objc_getAssociatedObject(container, kDJPOriginalBGKey)) {
             objc_setAssociatedObject(container, kDJPOriginalBGKey, container.backgroundColor ?: [UIColor clearColor],
@@ -68,9 +141,9 @@ static void DJPApplyHidden(UIView *container, DJPFXView *overlay, BOOL hide) {
         DJPLog(@"[hide] 隐藏背景视图 %lu 个: %@", (unsigned long)list.count,
                [names componentsJoinedByString:@","]);
     } else {
-        if (!list.count) return;
-        for (UIView *v in list) if (v.superview == container) v.hidden = NO;
-        objc_setAssociatedObject(container, kDJPHiddenListKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (list.count == 0) return;
+        for (UIView *v in list) v.hidden = NO;
+        objc_setAssociatedObject(container, kDJPHiddenListKey, @[], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         UIColor *bg = objc_getAssociatedObject(container, kDJPOriginalBGKey);
         container.backgroundColor = bg;
         DJPLog(@"[hide] 恢复背景视图 %lu 个", (unsigned long)list.count);
@@ -83,16 +156,16 @@ static void DJPHandleContainer(UIView *container) {
     if (!container || container.bounds.size.width < 24 || container.bounds.size.height < 16) return;
 
     DJPFXView *overlay = objc_getAssociatedObject(container, kDJPOverlayKey);
-
     BOOL want = DJPShouldShow();
-    // 岛是否真的在显示：宽度不超过屏幕 95%
+
     CGFloat sw = container.window.bounds.size.width;
     if (sw > 0 && container.bounds.size.width > sw * 0.95) return;
 
     inHandle = YES;
+
     if (!want) {
         if (overlay) {
-            [overlay setActive:NO animated:YES];
+            [overlay setActive:NO animated:NO];
             DJPApplyHidden(container, overlay, NO);
         }
         inHandle = NO;
@@ -100,36 +173,28 @@ static void DJPHandleContainer(UIView *container) {
     }
 
     if (!overlay) {
-        // 扫描一次，输出视图树（诊断用，只在首次）
-        static dispatch_once_t once;
-        dispatch_once(&once, ^{
-            NSMutableArray *names = [NSMutableArray array];
-            for (UIView *v in container.subviews) {
-                [names addObject:NSStringFromClass(v.class)];
-            }
-            DJPLog(@"[tree] container=%@ bounds=%@ subviews=[%@]",
-                   NSStringFromClass(container.class),
-                   NSStringFromCGRect(container.bounds),
-                   [names componentsJoinedByString:@", "]);
-        });
-
         overlay = [[DJPFXView alloc] initWithFrame:container.bounds];
         objc_setAssociatedObject(container, kDJPOverlayKey, overlay, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
-        // 插到第一个“内容视图”下面；没有内容视图就放最上层
-        NSInteger idx = (NSInteger)container.subviews.count;
-        for (NSInteger i = 0; i < (NSInteger)container.subviews.count; i++) {
-            UIView *v = container.subviews[i];
-            if (DJPIsContentClass(NSStringFromClass(v.class))) { idx = i; break; }
-        }
-        if (idx > (NSInteger)container.subviews.count) idx = (NSInteger)container.subviews.count;
-        [container insertSubview:overlay atIndex:idx];
+        // 找到真正承载内容的视图，把特效层插在它下面（同父，层级紧邻）
+        UIView *content = DJPFindContentView(container, 0);
+        UIView *host = content.superview ?: container;
+        NSInteger idx = content ? (NSInteger)[host.subviews indexOfObject:content]
+                                : (NSInteger)host.subviews.count;
+        if (idx < 0) idx = 0;
+        [host insertSubview:overlay atIndex:idx];
         overlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        DJPLog(@"[attach] 挂载特效层 idx=%ld container=%@", (long)idx, NSStringFromClass(container.class));
+        DJPLog(@"[attach] 挂载 idx=%ld host=%@ content=%@ container=%@ bounds=%@",
+               (long)idx, NSStringFromClass(host.class),
+               content ? NSStringFromClass(content.class) : @"(无)",
+               NSStringFromClass(container.class), NSStringFromCGRect(container.bounds));
+        DJPDumpTreeIfNeeded(container);
     }
 
-    if (!CGRectEqualToRect(overlay.frame, container.bounds)) {
-        overlay.frame = container.bounds;
+    UIView *hostView = overlay.superview;
+    if (hostView) {
+        CGRect want = [hostView convertRect:container.bounds fromView:container];
+        if (!CGRectEqualToRect(overlay.frame, want)) overlay.frame = want;
     }
     [overlay setActive:YES animated:NO];
 
@@ -143,7 +208,6 @@ static void DJPScanNow(void) {
     @autoreleasepool {
         NSMutableArray<UIView *> *found = [NSMutableArray array];
         for (UIWindow *win in DJPWindows()) {
-            // 广度优先，最多 12 层
             NSMutableArray *queue = [NSMutableArray arrayWithObject:win];
             NSInteger guard = 0;
             while (queue.count && guard++ < 4000) {
@@ -151,7 +215,6 @@ static void DJPScanNow(void) {
                 [queue removeObjectAtIndex:0];
                 NSString *cn = NSStringFromClass(v.class);
                 if ([cn containsString:@"SystemApertureContainerView"]) {
-                    // 只取最外层
                     BOOL nested = NO;
                     for (UIView *p = v.superview; p; p = p.superview) {
                         if ([NSStringFromClass(p.class) containsString:@"SystemApertureContainerView"]) {
@@ -163,6 +226,14 @@ static void DJPScanNow(void) {
                 if (v.subviews.count) [queue addObjectsFromArray:v.subviews];
             }
         }
+        // 多个候选时，取面积最大的那个（真正在显示的岛）
+        [found sortUsingComparator:^NSComparisonResult(UIView *a, UIView *b) {
+            CGFloat aa = a.bounds.size.width * a.bounds.size.height;
+            CGFloat bb = b.bounds.size.width * b.bounds.size.height;
+            if (aa > bb) return NSOrderedAscending;
+            if (aa < bb) return NSOrderedDescending;
+            return NSOrderedSame;
+        }];
         for (UIView *c in found) DJPHandleContainer(c);
     }
 }
@@ -231,16 +302,7 @@ static void DJPStartTimer(void) {
     dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 1 * NSEC_PER_SEC),
                               1 * NSEC_PER_SEC, 200 * NSEC_PER_MSEC);
     dispatch_source_set_event_handler(timer, ^{
-        @autoreleasepool {
-            static BOOL lastShow = NO;
-            BOOL show = DJPShouldShow();
-            if (show != lastShow) {
-                lastShow = show;
-                DJPLog(@"[timer] 展示状态 %d (recording=%d lowPower=%d)", show,
-                       DJPIsRecording(), DJPIsLowPower());
-            }
-            DJPScanNow();
-        }
+        @autoreleasepool { DJPScanNow(); }
     });
     dispatch_resume(timer);
 }
@@ -256,12 +318,12 @@ void DJProStart(void) {
     if (NSClassFromString(@"SBSystemApertureContainerView")) {
         DJPInstallHook(@"SBSystemApertureContainerView", @selector(layoutSubviews),
                        (IMP)hook_container_layout, (IMP *)&orig_container_layout, NO);
+        DJPInstallHook(@"SBSystemApertureContainerView", @selector(didMoveToWindow),
+                       (IMP)hook_container_didMove, (IMP *)&orig_container_didMove, NO);
     } else {
         DJPInstallHook(@"_SBSystemApertureContainerView", @selector(layoutSubviews),
                        (IMP)hook_container_layout, (IMP *)&orig_container_layout, NO);
     }
-    DJPInstallHook(@"SBSystemApertureContainerView", @selector(didMoveToWindow),
-                   (IMP)hook_container_didMove, (IMP *)&orig_container_didMove, NO);
     DJPInstallHook(@"SAUIElementView", @selector(layoutSubviews),
                    (IMP)hook_element_layout, (IMP *)&orig_element_layout, NO);
     DJPInstallHook(@"SpringBoard", @selector(applicationDidFinishLaunching:),
@@ -282,6 +344,7 @@ void DJProStart(void) {
                 if (v.subviews.count) [queue addObjectsFromArray:v.subviews];
             }
         }
+        gLastTreeSig = nil;          // 允许重新导出视图树
         DJPScanNow();
     });
 

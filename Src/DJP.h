@@ -4,7 +4,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <AVFoundation/AVFoundation.h>
 
-#define DJP_VERSION @"1.0.1"
+#define DJP_VERSION @"1.0.2"
 
 // 偏好域
 extern NSString *const DJP_DOMAIN;   // com.minis.djpro

@@ -1,6 +1,6 @@
 Package: com.minis.djpro
 Name: 岛匠Pro
-Version: 1.0.1
+Version: 1.0.2
 Architecture: iphoneos-arm64
 Description: 灵动岛美化引擎：底图(图片/GIF/视频) + 左右两侧帧动画(写轮眼/跳舞) + 灵动光圈 + 粒子特效，可隐藏系统黑底，支持录屏触发
 Maintainer: Minis

@@ -171,6 +171,23 @@ didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
     [self.navigationController pushViewController:vc animated:YES];
 }
 
+- (void)openTree {
+    NSString *path = @"/var/mobile/Library/DJPro/tree.log";
+    NSString *txt = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
+    if (!txt.length) txt = @"还没有视图树。\n\n先把「显示时机」设成常驻，等岛上出现一次特效，再回来看。";
+    if (txt.length > 6000) txt = [txt substringFromIndex:txt.length - 6000];
+    UITextView *tv = [[UITextView alloc] initWithFrame:CGRectZero];
+    tv.text = txt;
+    tv.editable = NO;
+    tv.font = [UIFont fontWithName:@"Menlo" size:10] ?: [UIFont systemFontOfSize:10];
+    UIViewController *vc = [[UIViewController alloc] init];
+    vc.title = @"岛视图树";
+    tv.frame = vc.view.bounds;
+    tv.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [vc.view addSubview:tv];
+    [self.navigationController pushViewController:vc animated:YES];
+}
+
 - (void)resetDefaults {
     NSArray *keys = @[@"enabled", @"mode", @"hideSystemBlack", @"backdropType", @"backdropFile",
                       @"backdropAlpha", @"leftEnabled", @"leftFile", @"rightEnabled", @"rightFile",

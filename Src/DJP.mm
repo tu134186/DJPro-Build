@@ -3,7 +3,7 @@
 #import <dlfcn.h>
 
 NSString *const DJP_DOMAIN = @"com.minis.djpro";
-NSString *const DJPVersionMarker = @"DJP-1.0.1";
+NSString *const DJPVersionMarker = @"DJP-1.0.2";
 
 #pragma mark - 路径
 

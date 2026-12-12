@@ -215,12 +215,17 @@
 		<dict>
 			<key>cell</key><string>PSGroupCell</string>
 			<key>label</key><string>更多</string>
-			<key>footerText</key><string>岛匠 Pro 1.0.0 · 素材目录 /var/mobile/Library/DJPro/assets</string>
+			<key>footerText</key><string>岛匠 Pro 1.0.2 · 素材目录 /var/mobile/Library/DJPro/assets</string>
 		</dict>
 		<dict>
 			<key>cell</key><string>PSButtonCell</string>
 			<key>label</key><string>查看诊断日志</string>
 			<key>action</key><string>openLog</string>
+		</dict>
+		<dict>
+			<key>cell</key><string>PSButtonCell</string>
+			<key>label</key><string>查看岛视图树</string>
+			<key>action</key><string>openTree</string>
 		</dict>
 		<dict>
 			<key>cell</key><string>PSButtonCell</string>
