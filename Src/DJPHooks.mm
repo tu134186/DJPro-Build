@@ -248,7 +248,7 @@ static void DJPStartTimer(void) {
 void DJProStart(void) {
     if (gStarted) return;
     gStarted = YES;
-    DJPLog(@"[boot] 岛匠Pro v%@ 启动 pid=%d", DJP_VERSION, getpid());
+    DJPLog(@"[boot] 岛匠Pro %@ v%@ 启动 pid=%d", DJPVersionMarker, DJP_VERSION, getpid());
 
     [[NSFileManager defaultManager] createDirectoryAtPath:DJPAssetsDir()
                               withIntermediateDirectories:YES attributes:nil error:NULL];

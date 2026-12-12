@@ -8,6 +8,7 @@
 
 // 偏好域
 extern NSString *const DJP_DOMAIN;   // com.minis.djpro
+extern NSString *const DJPVersionMarker;  // DJP-1.0.0（诊断用标记）
 
 // 素材目录 /var/mobile/Library/DJPro/assets
 NSString *DJPBaseDir(void);
