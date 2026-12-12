@@ -9,7 +9,7 @@ SUBPROJECTS += DJPrefs
 
 TWEAK_NAME = DJPro
 DJPro_FILES = Tweak.xm Src/DJP.mm Src/DJPFXView.mm Src/DJPHooks.mm
-DJPro_CFLAGS = -fobjc-arc -Wno-deprecated-declarations -Wno-unused-variable
+DJPro_CFLAGS = -fobjc-arc -Wno-deprecated-declarations -Wno-unused-variable -Wno-unused-function
 DJPro_FRAMEWORKS = UIKit Foundation QuartzCore CoreGraphics ImageIO AVFoundation
 DJPro_PRIVATE_FRAMEWORKS =
 

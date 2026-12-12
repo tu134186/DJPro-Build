@@ -2,7 +2,8 @@
 #import "DJPFXView.h"
 #import <objc/runtime.h>
 #import <objc/message.h>
-#import <substrate.h>
+// 避免依赖 substrate.h：直接声明（Theos 的 tweak 默认已链 libsubstrate）
+extern "C" void MSHookMessageEx(Class _class, SEL sel, IMP imp, IMP *result);
 #import <notify.h>
 
 // 关联键
@@ -37,18 +38,6 @@ static BOOL DJPIsContentClass(NSString *cn) {
     dispatch_once(&once, ^{
         keys = @[@"SAUIElementView", @"ElementView", @"ContentProvider",
                  @"Accessory", @"ContentView", @"Sensor"];
-    });
-    for (NSString *k in keys) if ([cn containsString:k]) return YES;
-    return NO;
-}
-
-static BOOL DJPIsBackgroundClass(NSString *cn) {
-    if (cn.length == 0) return NO;
-    static NSArray *keys = nil;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        keys = @[@"GainMap", @"MagiciansCurtain", @"MTMaterialView",
-                 @"Backdrop", @"Blur", @"Shadow", @"Glow", @"Ring"];
     });
     for (NSString *k in keys) if ([cn containsString:k]) return YES;
     return NO;
@@ -89,6 +78,8 @@ static void DJPApplyHidden(UIView *container, DJPFXView *overlay, BOOL hide) {
 }
 
 static void DJPHandleContainer(UIView *container) {
+    static BOOL inHandle = NO;
+    if (inHandle) return;
     if (!container || container.bounds.size.width < 24 || container.bounds.size.height < 16) return;
 
     DJPFXView *overlay = objc_getAssociatedObject(container, kDJPOverlayKey);
@@ -98,11 +89,13 @@ static void DJPHandleContainer(UIView *container) {
     CGFloat sw = container.window.bounds.size.width;
     if (sw > 0 && container.bounds.size.width > sw * 0.95) return;
 
+    inHandle = YES;
     if (!want) {
         if (overlay) {
             [overlay setActive:NO animated:YES];
             DJPApplyHidden(container, overlay, NO);
         }
+        inHandle = NO;
         return;
     }
 
@@ -141,6 +134,7 @@ static void DJPHandleContainer(UIView *container) {
     [overlay setActive:YES animated:NO];
 
     DJPApplyHidden(container, overlay, DJPBool(@"hideSystemBlack", YES));
+    inHandle = NO;
 }
 
 #pragma mark - 扫描
