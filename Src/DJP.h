@@ -4,7 +4,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <AVFoundation/AVFoundation.h>
 
-#define DJP_VERSION @"1.0.2"
+#define DJP_VERSION @"1.0.4"
 
 // 偏好域
 extern NSString *const DJP_DOMAIN;   // com.minis.djpro
@@ -36,4 +36,6 @@ BOOL DJPShouldShow(void);           // 综合开关 + 时机 + 屏蔽
 
 // 启动
 void DJProStart(void);
+void DJPKeepAliveTick(void);      // 1 秒一次：常驻模式维护元素
+BOOL DJPKeepAliveActive(void);
 void DJProRescan(void);

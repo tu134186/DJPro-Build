@@ -419,6 +419,16 @@ static NSArray<UIImage *> *DJPDecodeFrames(NSString *path, CGFloat maxEdge, NSAr
     CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
     if (w < 1 || h < 1) return;
 
+    // 调试红框：用来确认这一层到底显示没显示
+    if (DJPBool(@"debugFrame", NO)) {
+        self.layer.borderWidth = 2.0;
+        self.layer.borderColor = [UIColor redColor].CGColor;
+        self.backgroundColor = [[UIColor redColor] colorWithAlphaComponent:0.25];
+    } else {
+        self.layer.borderWidth = 0;
+        self.backgroundColor = [UIColor clearColor];
+    }
+
     _backdropLayer.opacity = (float)DJPDouble(@"backdropAlpha", 1.0);
     _backdropLayer.frame = self.bounds;
     _backdropLayer.cornerRadius = h / 2.0;

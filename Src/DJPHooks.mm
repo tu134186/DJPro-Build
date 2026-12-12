@@ -97,6 +97,22 @@ static void DJPBuildTree(UIView *v, NSInteger depth, NSInteger maxDepth, NSMutab
 static void DJPDumpTreeIfNeeded(UIView *container) {
     NSMutableString *out = [NSMutableString string];
     NSMutableString *sig = [NSMutableString string];
+    // 父链与兄弟：定位黑底到底谁画的
+    NSMutableArray *chain = [NSMutableArray array];
+    for (UIView *p = container; p && chain.count < 4; p = p.superview) {
+        [chain addObject:[NSString stringWithFormat:@"%@%@", [@"" stringByPaddingToLength:chain.count * 2 withString:@" " startingAtIndex:0], NSStringFromClass(p.class)]];
+    }
+    [out appendString:@"== 父链 ==\n"];
+    [out appendString:[chain componentsJoinedByString:@" <- \n"]];
+    [out appendFormat:@"\n\n== 兄弟 ==\n"];
+    UIView *par = container.superview;
+    if (par) {
+        for (UIView *sib in par.subviews) {
+            [out appendFormat:@"%@ frame=%@ alpha=%.2f hid=%d\n",
+                NSStringFromClass(sib.class), NSStringFromCGRect(sib.frame), sib.alpha, sib.hidden ? 1 : 0];
+        }
+    }
+    [out appendString:@"\n== 容器内 ==\n"];
     DJPBuildTree(container, 0, 6, out, sig);
     NSString *s = sig;
     if (gLastTreeSig && [gLastTreeSig isEqualToString:s]) return;
@@ -122,20 +138,20 @@ static void DJPApplyHidden(UIView *container, DJPFXView *overlay, BOOL hide) {
 
         NSMutableArray *found = [NSMutableArray array];
         DJPCollectBackground(container, 0, overlay, found);   // 递归，容器的子视图是包装层
+        // 无论有没有找到子视图背景类，容器自身的背景色都要清掉：
+        // 真机视图树证明容器里没有 GainMap/Curtain，黑色来自容器自己
+        if (!objc_getAssociatedObject(container, kDJPOriginalBGKey)) {
+            objc_setAssociatedObject(container, kDJPOriginalBGKey,
+                                     container.backgroundColor ?: [UIColor clearColor],
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        container.backgroundColor = [UIColor clearColor];
         if (found.count == 0) {
-            // 没找到已知背景层：保持原样，绝不乱藏
-            DJPLog(@"[hide] 未发现已知背景类（GainMap/Curtain/Material），保持系统黑底");
-            objc_setAssociatedObject(container, kDJPHiddenListKey, @[], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            return;
+            DJPLog(@"[hide] 子视图无已知背景类，已清空容器背景色（黑底来自容器自身）");
         }
         for (UIView *v in found) v.hidden = YES;
         list = found;
         objc_setAssociatedObject(container, kDJPHiddenListKey, list, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        if (!objc_getAssociatedObject(container, kDJPOriginalBGKey)) {
-            objc_setAssociatedObject(container, kDJPOriginalBGKey, container.backgroundColor ?: [UIColor clearColor],
-                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        }
-        container.backgroundColor = [UIColor clearColor];
         NSMutableArray *names = [NSMutableArray array];
         for (UIView *v in list) [names addObject:NSStringFromClass(v.class)];
         DJPLog(@"[hide] 隐藏背景视图 %lu 个: %@", (unsigned long)list.count,
@@ -178,10 +194,15 @@ static void DJPHandleContainer(UIView *container) {
 
         // 找到真正承载内容的视图，把特效层插在它下面（同父，层级紧邻）
         UIView *content = DJPFindContentView(container, 0);
-        UIView *host = content.superview ?: container;
-        NSInteger idx = content ? (NSInteger)[host.subviews indexOfObject:content]
-                                : (NSInteger)host.subviews.count;
-        if (idx < 0) idx = 0;
+        // 真机视图树：container -> UIView(145x49 光晕) -> UIView(125x36 内容宿主) -> 内容
+        // 取"尺寸等于岛内容区"的那层 UIView 作宿主，index 0 = 贴宿主背景之上、内容之下
+        UIView *host = container;
+        for (UIView *v in container.subviews) {
+            if (DJPIsContentClass(NSStringFromClass(v.class))) continue;
+            if (v.subviews.count > 0) host = v;
+        }
+        if (content && content.superview) host = content.superview;
+        NSInteger idx = 0;
         [host insertSubview:overlay atIndex:idx];
         overlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         DJPLog(@"[attach] 挂载 idx=%ld host=%@ content=%@ container=%@ bounds=%@",
@@ -302,7 +323,10 @@ static void DJPStartTimer(void) {
     dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 1 * NSEC_PER_SEC),
                               1 * NSEC_PER_SEC, 200 * NSEC_PER_MSEC);
     dispatch_source_set_event_handler(timer, ^{
-        @autoreleasepool { DJPScanNow(); }
+        @autoreleasepool {
+            DJPKeepAliveTick();
+            DJPScanNow();
+        }
     });
     dispatch_resume(timer);
 }
