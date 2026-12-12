@@ -1,0 +1,39 @@
+#!/bin/sh
+DL=/Library/MobileSubstrate/DynamicLibraries
+PATCH=/usr/lib/DynamicPatches/AutoPatches.dylib
+
+echo "[djpro] 安装后处理"
+
+ln -sf "$PATCH" "$DL/DJPro.dylib.roothidepatch" 2>/dev/null || true
+mkdir -p /var/jb/Library/MobileSubstrate/DynamicLibraries 2>/dev/null
+ln -sf "$PATCH" "/var/jb/Library/MobileSubstrate/DynamicLibraries/DJPro.dylib.roothidepatch" 2>/dev/null || true
+chown mobile:wheel "$DL/DJPro.dylib" 2>/dev/null
+chmod 644 "$DL/DJPro.dylib" 2>/dev/null
+
+mkdir -p /var/mobile/Library/DJPro/assets
+chown -R mobile:mobile /var/mobile/Library/DJPro 2>/dev/null
+chmod -R 755 /var/mobile/Library/DJPro 2>/dev/null
+
+mkdir -p /var/jb/usr/bin 2>/dev/null
+cat > /var/jb/usr/bin/djpro-check <<'CHK'
+#!/bin/sh
+echo "== 岛匠Pro 诊断 =="
+echo "-- dylib --"
+for d in /Library/MobileSubstrate/DynamicLibraries /var/jb/Library/MobileSubstrate/DynamicLibraries; do
+  [ -e "$d/DJPro.dylib" ] && ls -l "$d/DJPro.dylib"
+done
+echo "-- 版本 --"
+for d in /Library/MobileSubstrate/DynamicLibraries /var/jb/Library/MobileSubstrate/DynamicLibraries; do
+  [ -e "$d/DJPro.dylib" ] && grep -a -o 'DJP-[0-9.]\+' "$d/DJPro.dylib" | tail -1
+done
+echo "-- 素材 --"
+ls -l /var/mobile/Library/DJPro/assets 2>/dev/null | head -20
+echo "-- 偏好 --"
+cat /var/mobile/Library/Preferences/com.minis.djpro.plist 2>/dev/null | grep -a -o '<key>[a-zA-Z]*</key>' | head -20
+echo "-- 日志（最近 40 行）--"
+tail -40 /var/mobile/Library/DJPro/djpro.log 2>/dev/null || echo "无日志"
+echo "-- 安装状态 --"
+dpkg -s com.minis.djpro 2>/dev/null | grep -E '^Version|^Status'
+CHK
+chmod 755 /var/jb/usr/bin/djpro-check 2>/dev/null
+exit 0
